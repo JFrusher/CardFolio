@@ -86,12 +86,12 @@ def test_export_updates_manifest_and_replaces_renamed_output(tmp_path):
     assert manifest == {"items": {}}
     img = np.full((10, 20, 3), 128, np.uint8)
     handles = detect.inset_box(100, 100)
-    export.export_item(manifest, tmp_path, "a.heic", img, 1, "cover", handles, 0)
-    export.export_item(manifest, tmp_path, "a.heic", img, 1, "inside", handles, 0)
+    export.export_item(manifest, tmp_path, "a.heic", img, 1, "cover", "", handles, 0)
+    export.export_item(manifest, tmp_path, "a.heic", img, 1, "inside", "", handles, 0)
     assert not (tmp_path / "001_cover.png").exists() and (tmp_path / "001_inside.png").exists()
     assert ingest.load_manifest(tmp_path)["items"]["a.heic"]["output"] == "001_inside.png"
-    with pytest.raises(ValueError, match="already used"):
-        export.export_item(manifest, tmp_path, "b.heic", img, 1, "inside", handles, 0)
+    with pytest.raises(ValueError, match="already taken"):
+        export.export_item(manifest, tmp_path, "b.heic", img, 1, "inside", "", handles, 0)
 
 
 def test_rotate_handles_keep_order_and_follow_image():
@@ -116,3 +116,44 @@ def test_follow_corner_keeps_edge_handles_proportional():
     assert np.allclose(out[5], ((200 + 100) / 2, 25))  # right edge handle stays mid-edge
     assert np.array_equal(out[6:], old[6:])  # untouched edges stay put
     assert np.array_equal(detect.follow_corner(old, old.copy()), old)
+
+
+def test_loupe_crop_is_centred_on_the_point():
+    from card_rectifier.ui.loupe import crop_zoom
+    img = np.zeros((100, 100, 3), np.uint8)
+    img[48:52, 48:52] = (0, 255, 0)  # 4 px green square at (50, 50)
+    out = crop_zoom(img, 50, 50, side=20, size=200)
+    assert out.shape == (200, 200, 3)
+    assert tuple(out[105, 105]) == (0, 255, 0)  # inside the zoomed square, off the crosshair axes
+    far = crop_zoom(img, 0, 0, side=20, size=200)  # near the image edge: padded, no crash
+    assert far.shape == (200, 200, 3)
+
+
+def test_sender_is_appended_to_filename_and_validated():
+    assert pairing.output_name(2, "cover", "Aunt Jo") == "002_cover_Aunt Jo.png"
+    assert pairing.output_name(2, "cover") == "002_cover.png"
+    for bad in ("a/b", 'x"y', "trail.", " lead", "q?"):
+        with pytest.raises(ValueError):
+            pairing.output_name(1, "cover", bad)
+
+
+def test_export_with_sender_renames_and_blocks_same_slot(tmp_path):
+    manifest = ingest.load_manifest(tmp_path)
+    img, handles = np.full((10, 20, 3), 128, np.uint8), detect.inset_box(100, 100)
+    export.export_item(manifest, tmp_path, "a.heic", img, 1, "cover", "", handles, 0)
+    export.export_item(manifest, tmp_path, "a.heic", img, 1, "cover", "Sam", handles, 0)  # re-save with a sender
+    assert [p.name for p in tmp_path.glob("*.png")] == ["001_cover_Sam.png"]
+    assert manifest["items"]["a.heic"]["sender"] == "Sam"
+    with pytest.raises(ValueError, match="already taken"):  # same slot, different sender still clashes
+        export.export_item(manifest, tmp_path, "b.heic", img, 1, "cover", "Kim", handles, 0)
+
+
+def test_scan_sorts_by_filename_not_file_time(tmp_path):
+    import os
+    names = ["20261211_154127575_iOS.HEIC", "20261211_090000000_iOS.HEIC", "20261210_235959999_iOS.heic"]
+    for i, n in enumerate(names):
+        f = tmp_path / n
+        f.touch()
+        os.utime(f, (1000 - i, 1000 - i))  # file times run opposite to the names
+    assert [p.name for p in ingest.scan_folder(tmp_path)] == sorted(names, key=str.lower)
+    assert ingest.scan_folder(tmp_path)[0].name == "20261210_235959999_iOS.heic"

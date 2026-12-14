@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QBrush, QColor, QIcon, QImage, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDockWidget, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
-                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
+                               QListWidget, QLineEdit, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
                                QRadioButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QToolBar,
                                QVBoxLayout, QWidget)
 
@@ -62,6 +62,7 @@ class MainWindow(QMainWindow):
         self.canvas.handles_changed.connect(self._preview_timer.start)
         self.level.currentTextChanged.connect(lambda _: self.update_preview())
         self.card.valueChanged.connect(self.refresh_assignment)
+        self.sender.textChanged.connect(self.refresh_assignment)
         for button in self.sides.values():
             button.toggled.connect(self.refresh_assignment)
         self.canvas.setFocus()
@@ -80,6 +81,8 @@ class MainWindow(QMainWindow):
         self.card = QSpinBox()
         self.card.setRange(1, 999)
         self.sides = {side: QRadioButton(side.capitalize()) for side in pairing.SIDES}
+        self.sender = QLineEdit()
+        self.sender.setPlaceholderText("who sent it (optional)")
         self.level = QComboBox()
         self.level.addItems(list(warp.INTENSITY))
         self.level.setCurrentText("medium")
@@ -101,6 +104,10 @@ class MainWindow(QMainWindow):
         for button in self.sides.values():
             row.addWidget(button)
         form.addLayout(row)
+        who = QHBoxLayout()
+        who.addWidget(QLabel("From"))
+        who.addWidget(self.sender)
+        form.addLayout(who)
         light = QHBoxLayout()
         light.addWidget(QLabel("Light"))
         light.addWidget(self.level)
@@ -136,19 +143,25 @@ class MainWindow(QMainWindow):
     def set_side(self, side: str):
         self.sides[side].setChecked(True)
 
-    def _owners(self) -> dict[str, str]:
-        """Output name -> source filename, for every exported photo."""
-        return {e["output"]: src for src, e in self.manifest["items"].items()}
+    def _slot_owner(self) -> str | None:
+        """Source filename of another photo already saved as this card and side, if any."""
+        slot = (self.card.value(), self.side)
+        current = self.files[self.index].name
+        return next((src for src, e in self.manifest["items"].items() if src != current and (e["card"], e["side"]) == slot), None)
 
     def refresh_assignment(self):
-        """Show the name the photo will be saved under and block it if another photo already has that name."""
+        """Show the name the photo will be saved under and block it if another photo already holds this card and side."""
         if self.image is None:
             return
-        name = pairing.output_name(self.card.value(), self.side)
-        owner = self._owners().get(name)
-        clash = owner is not None and owner != self.files[self.index].name
-        self.will_save.setText(f"Will save as <b>{name}</b>" + (f"<br><span style='color:#c00'>Already used by {owner}</span>" if clash else ""))
-        self.save_button.setEnabled(not clash)
+        owner = self._slot_owner()
+        try:
+            name = pairing.output_name(self.card.value(), self.side, self.sender.text())
+        except ValueError as e:
+            self.will_save.setText(f"<span style='color:#c00'>{e}</span>")
+            self.save_button.setEnabled(False)
+            return
+        self.will_save.setText(f"Will save as <b>{name}</b>" + (f"<br><span style='color:#c00'>Already taken by {owner}</span>" if owner else ""))
+        self.save_button.setEnabled(owner is None)
 
     def refresh_lists(self):
         """Rebuild the photo list, the progress bar and the card/pairing table from the manifest."""
@@ -157,7 +170,7 @@ class MainWindow(QMainWindow):
         self.photo_list.clear()
         for f in self.files:
             entry = items.get(f.name)
-            row = QListWidgetItem(f"{f.name}\n" + (f"{entry['card']:03d} {entry['side']}  ✓" if entry else "pending"))
+            row = QListWidgetItem(f"{f.name}\n" + (f"{entry['card']:03d} {entry['side']}" + (f" · {entry['sender']}" if entry["sender"] else "") + "  ✓" if entry else "pending"))
             row.setIcon(self._thumb(f.name, entry["output"]) if entry else self.placeholder)
             if entry:
                 row.setBackground(SAVED)
@@ -170,15 +183,17 @@ class MainWindow(QMainWindow):
         self.progress.setValue(done)
         self.progress.setFormat(f"{done} of {len(self.files)} exported")
 
-        slots = {(e["card"], e["side"]): src for src, e in items.items()}
+        slots = {(e["card"], e["side"]): (src, e["sender"]) for src, e in items.items()}
         last = max((c for c, _ in slots), default=0)
         self.cards.setRowCount(last)
         self.cards.setVerticalHeaderLabels([f"{n:03d}" for n in range(1, last + 1)])
         for n in range(1, last + 1):
             for col, side in enumerate(pairing.SIDES):
-                src = slots.get((n, side))
-                cell = QTableWidgetItem(Path(src).stem if src else "— missing")
-                if not src:
+                src, sender = slots.get((n, side), (None, ""))
+                cell = QTableWidgetItem((sender or Path(src).stem) if src else "— missing")  # long timestamp names don't fit
+                if src:
+                    cell.setToolTip(src)
+                else:
                     cell.setBackground(MISSING)
                 self.cards.setItem(n - 1, col, cell)
 
@@ -254,13 +269,16 @@ class MainWindow(QMainWindow):
         self.rotation = saved["rotation"] if saved else 0
         self._set_image(ingest.rotate_image_cw(self.raw, self.rotation))
         if saved:
-            handles, number, side = np.array(saved["handles"]), saved["card"], saved["side"]
+            handles, number, side, sender = np.array(saved["handles"]), saved["card"], saved["side"], saved["sender"]
         else:
             handles = detect.detect(self.image)
-            number, side = pairing.suggest_next(self._previous_saved())
+            previous = self._previous_saved()
+            number, side = pairing.suggest_next((previous["card"], previous["side"]) if previous else None)
+            sender = previous["sender"] if previous and previous["card"] == number else ""  # inside photo: same sender as its cover
         self.canvas.set_handles(handles)
         self.card.setValue(number)
         self.set_side(side)
+        self.sender.setText(sender)
         self.update_preview()
         self.refresh_lists()
         self.refresh_assignment()
@@ -284,11 +302,11 @@ class MainWindow(QMainWindow):
         self.update_preview()
 
     def _previous_saved(self):
-        """(card, side) of the nearest exported item before the current one."""
+        """Manifest entry of the nearest exported item before the current one."""
         for f in reversed(self.files[:self.index]):
             entry = self.manifest["items"].get(f.name)
             if entry:
-                return entry["card"], entry["side"]
+                return entry
         return None
 
     @staticmethod
@@ -320,7 +338,7 @@ class MainWindow(QMainWindow):
         out = warp.gentle_light(warp.rectify(self.image, handles), self.level.currentText())
         try:
             export.export_item(self.manifest, self.out_dir, self.files[self.index].name, out,
-                               self.card.value(), self.side, handles, self.rotation)
+                               self.card.value(), self.side, self.sender.text(), handles, self.rotation)
         except ValueError as e:
             QMessageBox.warning(self, "Cannot save", str(e))
             return
