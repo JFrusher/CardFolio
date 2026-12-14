@@ -5,6 +5,8 @@ from PySide6.QtGui import QBrush, QColor, QImage, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QGraphicsEllipseItem, QGraphicsItem, QGraphicsPathItem, QGraphicsScene,
                                QGraphicsView)
 
+from .. import detect
+
 HANDLE_RADIUS = 7
 NUDGE = 1.0
 NUDGE_FAST = 10.0
@@ -24,7 +26,7 @@ class Handle(QGraphicsEllipseItem):
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionHasChanged:
-            self.canvas.handle_moved()
+            self.canvas.handle_moved(self.index)
         return super().itemChange(change, value)
 
 
@@ -46,6 +48,7 @@ class Canvas(QGraphicsView):
         for h in self._handles:
             self.scene().addItem(h)
         self._updating = False
+        self._last = None  # handle positions before the current drag step
         self._image_data = None  # keeps the QImage buffer alive
 
     def set_image(self, img_rgb: np.ndarray) -> None:
@@ -60,14 +63,22 @@ class Canvas(QGraphicsView):
         for item, (x, y) in zip(self._handles, handles):
             item.setPos(x, y)
         self._updating = False
+        self._last = self.handles()
         self._redraw_outline()
 
     def handles(self) -> np.ndarray:
         return np.array([[h.pos().x(), h.pos().y()] for h in self._handles])
 
-    def handle_moved(self) -> None:
+    def handle_moved(self, index: int) -> None:
         if self._updating:
             return
+        if index < 4:  # a corner moved: carry its edge handles along proportionately
+            carried = detect.follow_corner(self._last, self.handles())
+            self._updating = True
+            for item, (x, y) in zip(self._handles[4:], carried[4:]):
+                item.setPos(x, y)
+            self._updating = False
+        self._last = self.handles()
         self._redraw_outline()
         self.handles_changed.emit()
 
