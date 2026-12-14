@@ -22,6 +22,20 @@ def load_image(path: Path) -> np.ndarray:
         return np.asarray(ImageOps.exif_transpose(im).convert("RGB"))
 
 
+def rotate_image_cw(img: np.ndarray, quarter_turns: int) -> np.ndarray:
+    return np.rot90(img, -quarter_turns)
+
+
+# After a clockwise turn the old BL/TL/TR/BR corners sit at the new TL/TR/BR/BL, and the old left/top/right/bottom edges at the new top/right/bottom/left.
+_ROTATED_ORDER = [3, 0, 1, 2, 7, 4, 5, 6]
+
+
+def rotate_handles_cw(handles: np.ndarray, height: int) -> np.ndarray:
+    """Turn (8, 2) handles 90 degrees clockwise with an image of the given pre-rotation height, keeping TL,TR,BR,BL,T,R,B,L order."""
+    turned = np.stack([height - handles[:, 1], handles[:, 0]], axis=1)
+    return turned[_ROTATED_ORDER]
+
+
 def load_manifest(out_dir: Path) -> dict:
     """Manifest is {"items": {source_filename: {card, side, handles, output}}}."""
     path = Path(out_dir) / MANIFEST_NAME
