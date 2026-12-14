@@ -1,16 +1,19 @@
 """Zoom/pan view with a card outline and 8 draggable handles."""
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QGraphicsEllipseItem, QGraphicsItem, QGraphicsPathItem, QGraphicsScene,
                                QGraphicsView)
 
 from .. import detect
+from .loupe import MAGNIFICATION, SIZE as LOUPE_SIZE, Loupe, crop_zoom
 
 HANDLE_RADIUS = 7
 NUDGE = 1.0
 NUDGE_FAST = 10.0
 ZOOM_STEP = 1.25
+LOUPE_GAP = 12  # space between the handle and the bubble
+LOUPE_NUDGE_MS = 1200  # how long the bubble stays after an arrow-key nudge
 
 
 class Handle(QGraphicsEllipseItem):
@@ -23,6 +26,14 @@ class Handle(QGraphicsEllipseItem):
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable
                       | QGraphicsItem.ItemSendsGeometryChanges | QGraphicsItem.ItemIgnoresTransformations)
         self.setZValue(2)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        self.canvas.show_loupe(self)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.canvas.hide_loupe()
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionHasChanged:
@@ -50,6 +61,10 @@ class Canvas(QGraphicsView):
         self._updating = False
         self._last = None  # handle positions before the current drag step
         self._image_data = None  # keeps the QImage buffer alive
+        self._loupe = Loupe(self.viewport())
+        self._loupe_handle = None
+        self._loupe_timer = QTimer(singleShot=True, interval=LOUPE_NUDGE_MS)
+        self._loupe_timer.timeout.connect(self.hide_loupe)
 
     def set_image(self, img_rgb: np.ndarray) -> None:
         h, w = img_rgb.shape[:2]
@@ -80,7 +95,30 @@ class Canvas(QGraphicsView):
             self._updating = False
         self._last = self.handles()
         self._redraw_outline()
+        self._update_loupe()
         self.handles_changed.emit()
+
+    def show_loupe(self, handle: Handle) -> None:
+        self._loupe_handle = handle
+        self._update_loupe()
+
+    def hide_loupe(self) -> None:
+        self._loupe_handle = None
+        self._loupe.hide()
+
+    def _update_loupe(self) -> None:
+        """Magnify the image around the active handle and float the bubble above it (below if there is no room)."""
+        handle = self._loupe_handle
+        if handle is None or self._image_data is None:
+            return
+        pos = handle.pos()
+        side = max(8.0, LOUPE_SIZE / (MAGNIFICATION * self.transform().m11()))
+        anchor = self.mapFromScene(pos)
+        top = anchor.y() - HANDLE_RADIUS - LOUPE_GAP - LOUPE_SIZE
+        if top < 0:
+            top = anchor.y() + HANDLE_RADIUS + LOUPE_GAP
+        left = min(max(anchor.x() - LOUPE_SIZE // 2, 0), self.viewport().width() - LOUPE_SIZE)
+        self._loupe.show_crop(crop_zoom(self._image_data, pos.x(), pos.y(), side), left, top)
 
     def _redraw_outline(self) -> None:
         tl, tr, br, bl, t, r, b, l = (QPointF(*p) for p in self.handles())
@@ -105,6 +143,8 @@ class Canvas(QGraphicsView):
         if event.key() in arrows and selected:
             step = NUDGE_FAST if event.modifiers() & Qt.ShiftModifier else NUDGE
             dx, dy = arrows[event.key()]
+            self.show_loupe(selected[0])
             selected[0].moveBy(dx * step, dy * step)
+            self._loupe_timer.start()
         else:
             super().keyPressEvent(event)

@@ -116,3 +116,14 @@ def test_follow_corner_keeps_edge_handles_proportional():
     assert np.allclose(out[5], ((200 + 100) / 2, 25))  # right edge handle stays mid-edge
     assert np.array_equal(out[6:], old[6:])  # untouched edges stay put
     assert np.array_equal(detect.follow_corner(old, old.copy()), old)
+
+
+def test_loupe_crop_is_centred_on_the_point():
+    from card_rectifier.ui.loupe import crop_zoom
+    img = np.zeros((100, 100, 3), np.uint8)
+    img[48:52, 48:52] = (0, 255, 0)  # 4 px green square at (50, 50)
+    out = crop_zoom(img, 50, 50, side=20, size=200)
+    assert out.shape == (200, 200, 3)
+    assert tuple(out[105, 105]) == (0, 255, 0)  # inside the zoomed square, off the crosshair axes
+    far = crop_zoom(img, 0, 0, side=20, size=200)  # near the image edge: padded, no crash
+    assert far.shape == (200, 200, 3)
