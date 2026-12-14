@@ -40,14 +40,20 @@ If a card comes out sideways, press **Rotate ⟳ (T)**. The photo turns 90° clo
 ![After rotating](docs/screenshots/4-rotated.png)
 
 ### 5. Set card number, side and light
-Card number and side are suggested as cover, inside, then the next card's cover. Change either before saving; **Flip side (F)** swaps cover/inside. **Light** sets the lighting touch-up: off, low, medium or high.
+The **Pairing** panel on the right holds the **Assign this photo** box: card number, Cover/Inside and the **Light** level (off, low, medium, high). The suggestion runs cover, inside, then the next card's cover; change either before saving (**F** flips the side). A line under the controls shows the exact filename it will save as, and if another photo already uses that name it says so in red and **Save & next** is disabled.
 
-### 6. Save
-**Save & next (Enter)** writes `NNN_cover.png` / `NNN_inside.png` at full resolution and moves on. Saving under a name already used by a different photo is refused. Re-saving a photo with a new number or side replaces its old PNG. **PgUp** steps back to a saved photo with its saved handles, rotation, number and side, so you can fix it and save again.
+### 6. Track progress and pairing
+The **Photos** list on the left shows every photo with a thumbnail of its export, its card and side, and green for done, grey for pending. Click any photo to open it. The progress bar shows how many are exported, and the **Cards** table shows each card's cover and inside. A side with no photo is flagged orange, so a missed or mis-numbered photo is easy to spot; click a filled cell to jump to that photo.
+
+![Photos list, pairing panel and card table](docs/screenshots/5-pairing-panel.png)
+
+### 7. Save
+**Save & next (Enter)** or the button in the panel writes `NNN_cover.png` / `NNN_inside.png` at full resolution and moves on. Saving under a name already used by a different photo is refused. Re-saving a photo with a new number or side replaces its old PNG. **PgUp** steps back to a saved photo with its saved handles, rotation, number and side, so you can fix it and save again.
 
 | Key | Action |
 |---|---|
 | Enter | Save & next |
+| Skip button / PgDn | Next photo without saving |
 | PgUp / PgDn | Previous / next |
 | T | Rotate 90° clockwise |
 | R | Reset auto-detect |
