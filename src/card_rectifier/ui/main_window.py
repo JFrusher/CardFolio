@@ -4,14 +4,19 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QImage, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                               QPushButton, QSpinBox, QSplitter, QToolBar, QWidget)
+from PySide6.QtGui import QAction, QBrush, QColor, QIcon, QImage, QKeySequence, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDockWidget, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
+                               QRadioButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QToolBar,
+                               QVBoxLayout, QWidget)
 
 from .. import detect, export, ingest, pairing, warp
 from .canvas import Canvas
 
 PREVIEW_SIZE = 1000  # longest side of the preview source copy
+THUMB_SIZE = 56
+SAVED = QBrush(QColor("#d8f0d8"))
+MISSING = QBrush(QColor("#ffd9a8"))
 
 
 def to_pixmap(img_rgb: np.ndarray) -> QPixmap:
@@ -32,6 +37,8 @@ class MainWindow(QMainWindow):
         self.rotation = 0  # clockwise quarter turns applied to the loaded photo
         self.preview_scale = 1.0
         self.preview_src = None
+        self.placeholder = QIcon(self._blank_thumb())
+        self.thumbs: dict[str, QIcon] = {}  # source filename -> thumbnail of its exported PNG
 
         self.canvas = Canvas()
         self.preview = QLabel("Rectified preview")
@@ -46,20 +53,156 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(split)
         self.statusBar().addWidget(self.status)
 
-        self.card = QSpinBox()
-        self.card.setRange(1, 999)
-        self.side = QPushButton()
-        self.side.clicked.connect(self.flip_side)
-        self.level = QComboBox()
-        self.level.addItems(list(warp.INTENSITY))
-        self.level.setCurrentText("medium")
+        self._build_photo_list()
+        self._build_pairing_panel()
         self._build_toolbar()
 
         self._preview_timer = QTimer(singleShot=True, interval=120)
         self._preview_timer.timeout.connect(self.update_preview)
         self.canvas.handles_changed.connect(self._preview_timer.start)
         self.level.currentTextChanged.connect(lambda _: self.update_preview())
+        self.card.valueChanged.connect(self.refresh_assignment)
+        for button in self.sides.values():
+            button.toggled.connect(self.refresh_assignment)
         self.canvas.setFocus()
+
+    def _build_photo_list(self):
+        self.photo_list = QListWidget()
+        self.photo_list.setIconSize(QPixmap(THUMB_SIZE, THUMB_SIZE).size())
+        self.photo_list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.photo_list.currentRowChanged.connect(self.jump)
+        dock = QDockWidget("Photos")
+        dock.setWidget(self.photo_list)
+        dock.setMinimumWidth(240)
+        self.addDockWidget(Qt.LeftDockWidgetArea, dock)
+
+    def _build_pairing_panel(self):
+        self.card = QSpinBox()
+        self.card.setRange(1, 999)
+        self.sides = {side: QRadioButton(side.capitalize()) for side in pairing.SIDES}
+        self.level = QComboBox()
+        self.level.addItems(list(warp.INTENSITY))
+        self.level.setCurrentText("medium")
+        self.will_save = QLabel()
+        self.will_save.setWordWrap(True)
+        self.will_save.setMinimumHeight(48)  # room for the 'already used' line
+        self.save_button = QPushButton("Save && next  (Enter)")
+        self.save_button.clicked.connect(self.save_and_next)
+        self.save_button.setShortcut(QKeySequence(Qt.Key_Return))
+        skip = QPushButton("Skip  (PgDn)")
+        skip.clicked.connect(lambda: self.go(1))
+        self.progress = QProgressBar()
+
+        assign = QGroupBox("Assign this photo")
+        form = QVBoxLayout(assign)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Card"))
+        row.addWidget(self.card)
+        for button in self.sides.values():
+            row.addWidget(button)
+        form.addLayout(row)
+        light = QHBoxLayout()
+        light.addWidget(QLabel("Light"))
+        light.addWidget(self.level)
+        form.addLayout(light)
+        form.addWidget(self.will_save)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.save_button, 2)
+        buttons.addWidget(skip, 1)
+        form.addLayout(buttons)
+
+        self.cards = QTableWidget(0, 2)
+        self.cards.setHorizontalHeaderLabels(["Cover", "Inside"])
+        self.cards.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.cards.setSelectionMode(QAbstractItemView.NoSelection)
+        self.cards.horizontalHeader().setStretchLastSection(True)
+        self.cards.cellClicked.connect(self._jump_to_cell)
+
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.addWidget(self.progress)
+        layout.addWidget(assign)
+        layout.addWidget(QLabel("Cards (click a cell to open that photo)"))
+        layout.addWidget(self.cards)
+        dock = QDockWidget("Pairing")
+        dock.setWidget(body)
+        dock.setMinimumWidth(300)
+        self.addDockWidget(Qt.RightDockWidgetArea, dock)
+
+    @property
+    def side(self) -> str:
+        return next(side for side, button in self.sides.items() if button.isChecked())
+
+    def set_side(self, side: str):
+        self.sides[side].setChecked(True)
+
+    def _owners(self) -> dict[str, str]:
+        """Output name -> source filename, for every exported photo."""
+        return {e["output"]: src for src, e in self.manifest["items"].items()}
+
+    def refresh_assignment(self):
+        """Show the name the photo will be saved under and block it if another photo already has that name."""
+        if self.image is None:
+            return
+        name = pairing.output_name(self.card.value(), self.side)
+        owner = self._owners().get(name)
+        clash = owner is not None and owner != self.files[self.index].name
+        self.will_save.setText(f"Will save as <b>{name}</b>" + (f"<br><span style='color:#c00'>Already used by {owner}</span>" if clash else ""))
+        self.save_button.setEnabled(not clash)
+
+    def refresh_lists(self):
+        """Rebuild the photo list, the progress bar and the card/pairing table from the manifest."""
+        items = self.manifest["items"]
+        self.photo_list.blockSignals(True)
+        self.photo_list.clear()
+        for f in self.files:
+            entry = items.get(f.name)
+            row = QListWidgetItem(f"{f.name}\n" + (f"{entry['card']:03d} {entry['side']}  ✓" if entry else "pending"))
+            row.setIcon(self._thumb(f.name, entry["output"]) if entry else self.placeholder)
+            if entry:
+                row.setBackground(SAVED)
+            self.photo_list.addItem(row)
+        self.photo_list.setCurrentRow(self.index)
+        self.photo_list.blockSignals(False)
+
+        done = sum(f.name in items for f in self.files)
+        self.progress.setRange(0, len(self.files))
+        self.progress.setValue(done)
+        self.progress.setFormat(f"{done} of {len(self.files)} exported")
+
+        slots = {(e["card"], e["side"]): src for src, e in items.items()}
+        last = max((c for c, _ in slots), default=0)
+        self.cards.setRowCount(last)
+        self.cards.setVerticalHeaderLabels([f"{n:03d}" for n in range(1, last + 1)])
+        for n in range(1, last + 1):
+            for col, side in enumerate(pairing.SIDES):
+                src = slots.get((n, side))
+                cell = QTableWidgetItem(Path(src).stem if src else "— missing")
+                if not src:
+                    cell.setBackground(MISSING)
+                self.cards.setItem(n - 1, col, cell)
+
+    @staticmethod
+    def _blank_thumb() -> QPixmap:
+        pix = QPixmap(THUMB_SIZE, THUMB_SIZE)
+        pix.fill(QColor("#e4e4e4"))
+        return pix
+
+    def _thumb(self, source: str, output: str) -> QIcon:
+        if source not in self.thumbs:
+            pix = QPixmap(str(self.out_dir / output))
+            self.thumbs[source] = QIcon(pix.scaled(THUMB_SIZE, THUMB_SIZE, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        return self.thumbs[source]
+
+    def jump(self, row: int):
+        if row >= 0 and row != self.index:
+            self.index = row
+            self.load_current()
+
+    def _jump_to_cell(self, row: int, col: int):
+        src = {(e["card"], e["side"]): s for s, e in self.manifest["items"].items()}.get((row + 1, pairing.SIDES[col]))
+        if src:
+            self.jump(next(i for i, f in enumerate(self.files) if f.name == src))
 
     def _build_toolbar(self):
         bar = QToolBar()
@@ -76,15 +219,7 @@ class MainWindow(QMainWindow):
         act("Next ▶ (PgDn)", lambda: self.go(1), "PgDn")
         act("Reset (R)", self.reset_detect, "R")
         act("Rotate ⟳ (T)", self.rotate, "T")
-        act("Save && next (Enter)", self.save_and_next, "Return")
-        bar.addSeparator()
-        bar.addWidget(QLabel(" Card "))
-        bar.addWidget(self.card)
-        bar.addWidget(QLabel(" Side (F) "))
-        bar.addWidget(self.side)
-        act("Flip side", self.flip_side, "F")
-        bar.addWidget(QLabel(" Light "))
-        bar.addWidget(self.level)
+        act("Flip side (F)", self.flip_side, "F")
 
     # --- folder / queue ---
     def choose_input(self):
@@ -125,10 +260,11 @@ class MainWindow(QMainWindow):
             number, side = pairing.suggest_next(self._previous_saved())
         self.canvas.set_handles(handles)
         self.card.setValue(number)
-        self.side.setText(side)
+        self.set_side(side)
         self.update_preview()
-        done = sum(f.name in self.manifest["items"] for f in self.files)
-        self.status.setText(f"{path.name}  [{self.index + 1}/{len(self.files)}]  exported {done}"
+        self.refresh_lists()
+        self.refresh_assignment()
+        self.status.setText(f"{path.name}  [{self.index + 1}/{len(self.files)}]"
                             + ("  (already exported)" if saved else ""))
 
     def _set_image(self, image: np.ndarray):
@@ -168,7 +304,7 @@ class MainWindow(QMainWindow):
             self.update_preview()
 
     def flip_side(self):
-        self.side.setText(pairing.flip(self.side.text()))
+        self.set_side(pairing.flip(self.side))
 
     def update_preview(self):
         if self.image is None:
@@ -184,8 +320,9 @@ class MainWindow(QMainWindow):
         out = warp.gentle_light(warp.rectify(self.image, handles), self.level.currentText())
         try:
             export.export_item(self.manifest, self.out_dir, self.files[self.index].name, out,
-                               self.card.value(), self.side.text(), handles, self.rotation)
+                               self.card.value(), self.side, handles, self.rotation)
         except ValueError as e:
             QMessageBox.warning(self, "Cannot save", str(e))
             return
+        self.thumbs.pop(self.files[self.index].name, None)  # re-saved photos get a fresh thumbnail
         self.go(1)
