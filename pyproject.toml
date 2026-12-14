@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "card-rectifier"
+version = "0.1.0"
+description = "Batch rectifier and exporter for HEIC wedding card photos"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6",
+    "Pillow",
+    "pillow-heif",
+    "numpy",
+    "opencv-python-headless",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.gui-scripts]
+card-rectifier = "card_rectifier.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
