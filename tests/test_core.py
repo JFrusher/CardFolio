@@ -104,3 +104,15 @@ def test_rotate_handles_keep_order_and_follow_image():
     assert np.allclose(r[4], (c[0] + c[1]) / 2) and np.allclose(r[7], (c[0] + c[3]) / 2)  # top, left edge mids
     # old top edge is now the right edge
     assert np.allclose(r[5], [20 - h[4][1], h[4][0]])
+
+
+def test_follow_corner_keeps_edge_handles_proportional():
+    old = detect.handles_from_corners(np.array([(0, 0), (100, 0), (100, 50), (0, 50)], float))
+    old[4] += (0, -10)  # bent top edge
+    new = old.copy()
+    new[1] = (200, 0)  # drag TR right: chord doubles in length
+    out = detect.follow_corner(old, new)
+    assert np.allclose(out[4], (100, -20))  # top handle slides to the new middle and the bend scales
+    assert np.allclose(out[5], ((200 + 100) / 2, 25))  # right edge handle stays mid-edge
+    assert np.array_equal(out[6:], old[6:])  # untouched edges stay put
+    assert np.array_equal(detect.follow_corner(old, old.copy()), old)

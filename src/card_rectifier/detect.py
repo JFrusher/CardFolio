@@ -27,6 +27,24 @@ def handles_from_corners(corners: np.ndarray) -> np.ndarray:
     return np.vstack([c, mids])
 
 
+def follow_corner(old: np.ndarray, new: np.ndarray) -> np.ndarray:
+    """Return `new` with the edge handles of any moved corner carried along.
+
+    Each adjacent edge handle keeps its position (and bend) relative to the edge's corner-to-corner chord,
+    via a similarity transform from the old chord to the new one.
+    """
+    out = np.array(new, dtype=np.float64)
+    moved = [c for c in range(4) if not np.array_equal(old[c], new[c])]
+    for k in {k for c in moved for k in (c, (c - 1) % 4)}:  # edge k joins corners k and k+1
+        a_old, b_old = (complex(*old[i]) for i in (k, (k + 1) % 4))
+        a_new, b_new = (complex(*new[i]) for i in (k, (k + 1) % 4))
+        if a_old == b_old:
+            continue
+        e = a_new + (complex(*old[4 + k]) - a_old) * (b_new - a_new) / (b_old - a_old)
+        out[4 + k] = (e.real, e.imag)
+    return out
+
+
 def inset_box(width: int, height: int) -> np.ndarray:
     x0, y0, x1, y1 = width * INSET, height * INSET, width * (1 - INSET), height * (1 - INSET)
     return handles_from_corners(np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]))

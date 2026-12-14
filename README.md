@@ -24,7 +24,7 @@ The card is found automatically. Yellow dots are the corners, blue dots are the 
 ![Detected card](docs/screenshots/1-detected.png)
 
 ### 3. Adjust the handles
-- Drag a corner to move it.
+- Drag a corner to move it; its two neighbouring blue handles follow proportionately, so you can place all four corners first and only then bend edges.
 - Drag a blue edge handle to bend that edge. Straight edges are flattened with a perspective warp, bent ones with a curved warp.
 - Click a handle, then use the arrow keys to nudge it (Shift = 10 px).
 - Mouse wheel zooms, drag the background to pan.
