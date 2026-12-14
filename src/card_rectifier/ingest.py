@@ -12,8 +12,9 @@ MANIFEST_NAME = "session_manifest.json"
 
 
 def scan_folder(folder: Path) -> list[Path]:
-    """All .heic files (any case), sorted by filename."""
-    return sorted(p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() == ".heic")
+    """All .heic files (any case), sorted by filename (e.g. 20261211_154127575_iOS), not by file time."""
+    return sorted((p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() == ".heic"),
+                  key=lambda p: p.name.lower())
 
 
 def load_image(path: Path) -> np.ndarray:
