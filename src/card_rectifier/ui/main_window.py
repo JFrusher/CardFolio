@@ -28,7 +28,8 @@ class MainWindow(QMainWindow):
         self.files: list[Path] = []
         self.index = 0
         self.manifest = {"items": {}}
-        self.image = None
+        self.raw = self.image = None
+        self.rotation = 0  # clockwise quarter turns applied to the loaded photo
         self.preview_scale = 1.0
         self.preview_src = None
 
@@ -41,7 +42,7 @@ class MainWindow(QMainWindow):
         split.addWidget(self.canvas)
         split.addWidget(self.preview)
         split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
+        split.setSizes([900, 500])
         self.setCentralWidget(split)
         self.statusBar().addWidget(self.status)
 
@@ -74,7 +75,8 @@ class MainWindow(QMainWindow):
         act("◀ Prev (PgUp)", lambda: self.go(-1), "PgUp")
         act("Next ▶ (PgDn)", lambda: self.go(1), "PgDn")
         act("Reset (R)", self.reset_detect, "R")
-        act("Save & next (Enter)", self.save_and_next, "Return")
+        act("Rotate ⟳ (T)", self.rotate, "T")
+        act("Save && next (Enter)", self.save_and_next, "Return")
         bar.addSeparator()
         bar.addWidget(QLabel(" Card "))
         bar.addWidget(self.card)
@@ -112,13 +114,10 @@ class MainWindow(QMainWindow):
 
     def load_current(self):
         path = self.files[self.index]
-        self.image = ingest.load_image(path)
-        self.canvas.set_image(self.image)
-        h, w = self.image.shape[:2]
-        self.preview_scale = min(1.0, PREVIEW_SIZE / max(h, w))
-        self.preview_src = self._scaled(self.image, self.preview_scale)
-
+        self.raw = ingest.load_image(path)
         saved = self.manifest["items"].get(path.name)
+        self.rotation = saved["rotation"] if saved else 0
+        self._set_image(ingest.rotate_image_cw(self.raw, self.rotation))
         if saved:
             handles, number, side = np.array(saved["handles"]), saved["card"], saved["side"]
         else:
@@ -131,6 +130,22 @@ class MainWindow(QMainWindow):
         done = sum(f.name in self.manifest["items"] for f in self.files)
         self.status.setText(f"{path.name}  [{self.index + 1}/{len(self.files)}]  exported {done}"
                             + ("  (already exported)" if saved else ""))
+
+    def _set_image(self, image: np.ndarray):
+        self.image = image
+        self.canvas.set_image(image)
+        self.preview_scale = min(1.0, PREVIEW_SIZE / max(image.shape[:2]))
+        self.preview_src = self._scaled(image, self.preview_scale)
+
+    def rotate(self):
+        """Turn the photo 90 degrees clockwise; the handles turn with it."""
+        if self.image is None:
+            return
+        handles = ingest.rotate_handles_cw(self.canvas.handles(), self.image.shape[0])
+        self.rotation = (self.rotation + 1) % 4
+        self._set_image(ingest.rotate_image_cw(self.raw, self.rotation))
+        self.canvas.set_handles(handles)
+        self.update_preview()
 
     def _previous_saved(self):
         """(card, side) of the nearest exported item before the current one."""
@@ -169,7 +184,7 @@ class MainWindow(QMainWindow):
         out = warp.gentle_light(warp.rectify(self.image, handles), self.level.currentText())
         try:
             export.export_item(self.manifest, self.out_dir, self.files[self.index].name, out,
-                               self.card.value(), self.side.text(), handles)
+                               self.card.value(), self.side.text(), handles, self.rotation)
         except ValueError as e:
             QMessageBox.warning(self, "Cannot save", str(e))
             return

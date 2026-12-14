@@ -86,9 +86,21 @@ def test_export_updates_manifest_and_replaces_renamed_output(tmp_path):
     assert manifest == {"items": {}}
     img = np.full((10, 20, 3), 128, np.uint8)
     handles = detect.inset_box(100, 100)
-    export.export_item(manifest, tmp_path, "a.heic", img, 1, "cover", handles)
-    export.export_item(manifest, tmp_path, "a.heic", img, 1, "inside", handles)
+    export.export_item(manifest, tmp_path, "a.heic", img, 1, "cover", handles, 0)
+    export.export_item(manifest, tmp_path, "a.heic", img, 1, "inside", handles, 0)
     assert not (tmp_path / "001_cover.png").exists() and (tmp_path / "001_inside.png").exists()
     assert ingest.load_manifest(tmp_path)["items"]["a.heic"]["output"] == "001_inside.png"
     with pytest.raises(ValueError, match="already used"):
-        export.export_item(manifest, tmp_path, "b.heic", img, 1, "inside", handles)
+        export.export_item(manifest, tmp_path, "b.heic", img, 1, "inside", handles, 0)
+
+
+def test_rotate_handles_keep_order_and_follow_image():
+    img = np.zeros((20, 40, 3), np.uint8)
+    h = detect.inset_box(40, 20)
+    r = ingest.rotate_handles_cw(h, 20)
+    c = r[:4]
+    assert ingest.rotate_image_cw(img, 1).shape[:2] == (40, 20)
+    assert (c[0] < c[2]).all() and c[1][0] > c[0][0] and c[1][1] == c[0][1] and c[3][0] == c[0][0]  # still TL,TR,BR,BL
+    assert np.allclose(r[4], (c[0] + c[1]) / 2) and np.allclose(r[7], (c[0] + c[3]) / 2)  # top, left edge mids
+    # old top edge is now the right edge
+    assert np.allclose(r[5], [20 - h[4][1], h[4][0]])

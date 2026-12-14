@@ -9,7 +9,7 @@ from .pairing import output_name
 
 
 def export_item(manifest: dict, out_dir: Path, source: str, rectified_rgb: np.ndarray,
-                number: int, side: str, handles: np.ndarray) -> Path:
+                number: int, side: str, handles: np.ndarray, rotation: int) -> Path:
     """Write the PNG and record it. Re-exporting a source replaces its previous output."""
     out_dir = Path(out_dir)
     name = output_name(number, side)
@@ -22,7 +22,7 @@ def export_item(manifest: dict, out_dir: Path, source: str, rectified_rgb: np.nd
     if previous and previous["output"] != name:
         (out_dir / previous["output"]).unlink(missing_ok=True)
     manifest["items"][source] = {
-        "card": number, "side": side, "handles": np.asarray(handles).round(2).tolist(), "output": name,
+        "card": number, "rotation": rotation, "side": side, "handles": np.asarray(handles).round(2).tolist(), "output": name,
     }
     save_manifest(out_dir, manifest)
     return out_path

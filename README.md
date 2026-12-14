@@ -11,22 +11,48 @@ pip install -e .
 card-rectifier
 ```
 
-## Use
+## How to use
 
-1. **Input…** (HEIC folder, sorted by filename) and **Output…**. Reopening the same output folder resumes: it jumps to the first photo not yet in `session_manifest.json`.
-2. The card is auto-detected. Drag the yellow corner handles and blue edge handles (an edge handle bends that edge). Select a handle and use the arrow keys to nudge it (Shift = 10 px). Mouse wheel zooms, drag the background to pan.
-3. Check the rectified preview, the Card number, the Side and the Light level (off/low/medium/high).
-4. **Enter** saves and advances. Suggestions run cover, inside, then the next card's cover; change either field before saving.
+The screenshots use synthetic card photos.
+
+### 1. Open your folders
+Click **Input…** (the folder of `.heic` photos, sorted by filename) and **Output…** (where PNGs and `session_manifest.json` go). Reopening the same output folder resumes at the first photo not yet exported.
+
+### 2. Check the detected card
+The card is found automatically. Yellow dots are the corners, blue dots are the edge midpoints. The right-hand pane previews the flattened, lit result.
+
+![Detected card](docs/screenshots/1-detected.png)
+
+### 3. Adjust the handles
+- Drag a corner to move it.
+- Drag a blue edge handle to bend that edge. Straight edges are flattened with a perspective warp, bent ones with a curved warp.
+- Click a handle, then use the arrow keys to nudge it (Shift = 10 px).
+- Mouse wheel zooms, drag the background to pan.
+- **Reset (R)** goes back to auto-detect.
+
+![Bent edge](docs/screenshots/2-bent-edge.png)
+
+### 4. Rotate if the photo is sideways
+If a card comes out sideways, press **Rotate ⟳ (T)**. The photo turns 90° clockwise and the handles turn with it; press again for 180° or 270°. The rotation is saved with the photo.
+
+![Sideways photo](docs/screenshots/3-sideways-photo.png)
+
+![After rotating](docs/screenshots/4-rotated.png)
+
+### 5. Set card number, side and light
+Card number and side are suggested as cover, inside, then the next card's cover. Change either before saving; **Flip side (F)** swaps cover/inside. **Light** sets the lighting touch-up: off, low, medium or high.
+
+### 6. Save
+**Save & next (Enter)** writes `NNN_cover.png` / `NNN_inside.png` at full resolution and moves on. Saving under a name already used by a different photo is refused. Re-saving a photo with a new number or side replaces its old PNG. **PgUp** steps back to a saved photo with its saved handles, rotation, number and side, so you can fix it and save again.
 
 | Key | Action |
 |---|---|
 | Enter | Save & next |
-| PgUp / PgDn | Previous / next (stepping back shows the saved values for re-export) |
+| PgUp / PgDn | Previous / next |
+| T | Rotate 90° clockwise |
 | R | Reset auto-detect |
 | F | Flip cover/inside |
 | Arrows | Nudge selected handle |
-
-Saving a photo under a name already used by a different photo is refused. Re-saving a photo with a new number or side replaces its old PNG.
 
 ## Layout and tests
 
